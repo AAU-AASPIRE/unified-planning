@@ -206,6 +206,7 @@ class UntimedEffectMixin:
     def __init__(self, _env):
         self._environment = get_environment(_env)
         self._effects: List[up.model.effect.Effect] = []
+        self._oneof_effects: List[up.model.effect.OneOfEffect] = []
         self._simulated_effect: Optional[up.model.effect.SimulatedEffect] = None
         # fluent assigned is the mapping of the fluent to it's value if it is an unconditional assignment
         self._fluents_assigned: Dict[
@@ -222,6 +223,7 @@ class UntimedEffectMixin:
     def clear_effects(self):
         """Removes all the `Action's effects`."""
         self._effects = []
+        self._oneof_effects = []
         self._fluents_assigned = {}
         self._fluents_inc_dec = set()
         self._simulated_effect = None
@@ -246,6 +248,11 @@ class UntimedEffectMixin:
         seldom as possible."""
         return [e for e in self._effects if not e.is_conditional()]
 
+    @property
+    def oneof_effects(self) -> List["up.model.effect.OneOfEffect"]:
+        """Returns the nondeterministic oneof effect groups attached to the action."""
+        return self._oneof_effects
+
     def add_effect(
         self,
         fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
@@ -263,25 +270,43 @@ class UntimedEffectMixin:
         :param forall: The 'Variables' that are universally quantified in this
             effect; the default value is empty.
         """
-        (
-            fluent_exp,
-            value_exp,
-            condition_exp,
-        ) = self._environment.expression_manager.auto_promote(fluent, value, condition)
-        if not fluent_exp.is_fluent_exp() and not fluent_exp.is_dot():
-            raise UPUsageError(
-                "fluent field of add_effect must be a Fluent or a FluentExp or a Dot."
-            )
-        if not self._environment.type_checker.get_type(condition_exp).is_bool_type():
-            raise UPTypeError("Effect condition is not a Boolean condition!")
-        if not fluent_exp.type.is_compatible(value_exp.type):
-            # Value is not assignable to fluent (its type is not a subset of the fluent's type).
-            raise UPTypeError(
-                f"InstantaneousAction effect has an incompatible value type. Fluent type: {fluent_exp.type} // Value type: {value_exp.type}"
-            )
         self._add_effect_instance(
-            up.model.effect.Effect(fluent_exp, value_exp, condition_exp, forall=forall)
+            self._create_assignment_effect_instance(
+                fluent,
+                value,
+                condition,
+                forall=forall,
+            )
         )
+
+    def add_oneof_effect(
+        self,
+        outcomes: Iterable[Iterable[Any]],
+        labels: Optional[Iterable[str]] = None,
+    ) -> "up.model.effect.OneOfEffect":
+        """Adds a nondeterministic oneof outcome group to the action.
+
+        Outcome entries can be either `Effect` instances or tuples of the form:
+        `(fluent, value)`, `(fluent, value, condition)`, or
+        `(fluent, value, condition, forall)`.
+
+        For now, oneof outcomes are restricted to boolean assignment effects.
+        """
+        normalized_outcomes = []
+        for outcome in outcomes:
+            normalized_outcome = tuple(
+                self._effect_instance_from_oneof_spec(effect_spec)
+                for effect_spec in outcome
+            )
+            normalized_outcomes.append(normalized_outcome)
+
+        oneof_effect = up.model.effect.OneOfEffect(
+            normalized_outcomes,
+            labels=labels,
+            environment=self._environment,
+        )
+        self._oneof_effects.append(oneof_effect)
+        return oneof_effect
 
     def add_increase_effect(
         self,
@@ -388,6 +413,77 @@ class UntimedEffectMixin:
             "action",
         )
         self._effects.append(effect)
+
+    def _create_assignment_effect_instance(
+        self,
+        fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
+        value: "up.model.expression.Expression",
+        condition: "up.model.expression.BoolExpression" = True,
+        forall: Iterable["up.model.variable.Variable"] = tuple(),
+    ) -> "up.model.effect.Effect":
+        (
+            fluent_exp,
+            value_exp,
+            condition_exp,
+        ) = self._environment.expression_manager.auto_promote(fluent, value, condition)
+        if not fluent_exp.is_fluent_exp() and not fluent_exp.is_dot():
+            raise UPUsageError(
+                "fluent field of add_effect must be a Fluent or a FluentExp or a Dot."
+            )
+        if not self._environment.type_checker.get_type(condition_exp).is_bool_type():
+            raise UPTypeError("Effect condition is not a Boolean condition!")
+        if not fluent_exp.type.is_compatible(value_exp.type):
+            raise UPTypeError(
+                f"InstantaneousAction effect has an incompatible value type. Fluent type: {fluent_exp.type} // Value type: {value_exp.type}"
+            )
+        return up.model.effect.Effect(
+            fluent_exp,
+            value_exp,
+            condition_exp,
+            forall=forall,
+        )
+
+    def _effect_instance_from_oneof_spec(self, effect_spec: Any) -> "up.model.effect.Effect":
+        if isinstance(effect_spec, up.model.effect.Effect):
+            effect = effect_spec
+        else:
+            if not isinstance(effect_spec, tuple):
+                raise UPTypeError(
+                    "oneof outcomes must contain Effect instances or tuples describing assignment effects."
+                )
+            if len(effect_spec) == 2:
+                fluent, value = effect_spec
+                condition = True
+                forall = tuple()
+            elif len(effect_spec) == 3:
+                fluent, value, condition = effect_spec
+                forall = tuple()
+            elif len(effect_spec) == 4:
+                fluent, value, condition, forall = effect_spec
+            else:
+                raise UPTypeError(
+                    "oneof effect tuples must have the shape (fluent, value), (fluent, value, condition), or (fluent, value, condition, forall)."
+                )
+            effect = self._create_assignment_effect_instance(
+                fluent,
+                value,
+                condition,
+                forall=forall,
+            )
+
+        if effect.environment != self._environment:
+            raise UPUsageError(
+                "The added oneof effect does not have the same environment of the Action"
+            )
+        if effect.kind != up.model.effect.EffectKind.ASSIGN:
+            raise UPProblemDefinitionError(
+                "Only assignment effects are currently supported in oneof outcomes."
+            )
+        if not effect.value.is_bool_constant():
+            raise UPProblemDefinitionError(
+                "Only boolean constant assignment effects are currently supported in oneof outcomes."
+            )
+        return effect
 
     @property
     def simulated_effect(self) -> Optional["up.model.effect.SimulatedEffect"]:

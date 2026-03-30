@@ -122,7 +122,7 @@ class PDDLGrammar:
             + ":requirements"
             + OneOrMore(
                 one_of(
-                    ":strips :typing :negative-preconditions :disjunctive-preconditions :equality :existential-preconditions :universal-preconditions :quantified-preconditions :conditional-effects :fluents :numeric-fluents :object-fluents :adl :durative-actions :duration-inequalities :timed-initial-literals :timed-initial-effects :action-costs :hierarchy :method-preconditions :constraints :contingent :preferences :time :continuous-effects"
+                    ":strips :typing :negative-preconditions :disjunctive-preconditions :equality :existential-preconditions :universal-preconditions :quantified-preconditions :conditional-effects :non-deterministic :fluents :numeric-fluents :object-fluents :adl :durative-actions :duration-inequalities :timed-initial-literals :timed-initial-effects :action-costs :hierarchy :method-preconditions :constraints :contingent :preferences :time :continuous-effects"
                 )
             )
             + Suppress(")")
@@ -921,6 +921,37 @@ class UPPDDLReader:
                     for o in g.value[0]:
                         forall_variables[o] = up.model.Variable(o, t)
                 to_add.append((exp[2], cond, forall_variables))
+            elif op == "oneof":
+                if timing is not None:
+                    raise UPUnsupportedProblemTypeError(
+                        "Oneof action effects are currently supported only for untimed instantaneous actions."
+                    )
+                if not isinstance(act, up.model.InstantaneousAction):
+                    raise UPUnsupportedProblemTypeError(
+                        "Oneof effects are currently supported only in instantaneous actions."
+                    )
+                outcome_specs = []
+                for i in range(1, len(exp)):
+                    specs: List[
+                        Tuple[
+                            typing.Any,
+                            typing.Any,
+                            typing.Any,
+                            Tuple[up.model.Variable, ...],
+                        ]
+                    ] = []
+                    self._collect_oneof_effect_specs(
+                        problem,
+                        act,
+                        types_map,
+                        exp[i],
+                        complete_str,
+                        cond,
+                        forall_variables.copy(),
+                        specs,
+                    )
+                    outcome_specs.append(specs)
+                act.add_oneof_effect(outcome_specs)
             else:
                 eff = (
                     self._parse_exp(
@@ -930,6 +961,144 @@ class UPPDDLReader:
                     cond,
                 )
                 act.add_effect(*eff if timing is None else (timing, *eff), forall=tuple(forall_variables.values()))  # type: ignore
+
+    def _collect_oneof_effect_specs(
+        self,
+        problem: up.model.Problem,
+        act: up.model.InstantaneousAction,
+        types_map: TypesMap,
+        exp: CustomParseResults,
+        complete_str: str,
+        cond: Union[up.model.FNode, bool],
+        forall_variables: Dict[str, up.model.Variable],
+        specs: List[
+            Tuple[
+                typing.Any,
+                typing.Any,
+                typing.Any,
+                Tuple[up.model.Variable, ...],
+            ]
+        ],
+    ) -> None:
+        if len(exp) == 0:
+            return
+
+        op = exp[0].value
+        if op == "and":
+            for i in range(1, len(exp)):
+                self._collect_oneof_effect_specs(
+                    problem,
+                    act,
+                    types_map,
+                    exp[i],
+                    complete_str,
+                    cond,
+                    forall_variables,
+                    specs,
+                )
+            return
+
+        if op == "when":
+            local_cond = self._parse_exp(
+                problem,
+                act,
+                types_map,
+                forall_variables,
+                exp[1],
+                complete_str,
+            )
+            parent_cond = self._em.auto_promote(cond)[0]
+            combined_cond = (parent_cond & local_cond).simplify()
+            if not combined_cond.is_false():
+                self._collect_oneof_effect_specs(
+                    problem,
+                    act,
+                    types_map,
+                    exp[2],
+                    complete_str,
+                    combined_cond,
+                    forall_variables,
+                    specs,
+                )
+            return
+
+        if op == "forall":
+            if forall_variables:
+                raise UPUnsupportedProblemTypeError(
+                    "Nested forall in oneof effects is not supported."
+                )
+            scoped_vars = forall_variables.copy()
+            vars_string = " ".join([e.value for e in exp[1]])
+            vars_res = parse_string(
+                self._pp_parameters, vars_string, parse_all=False
+            )
+            for g in vars_res["params"]:
+                t = types_map[g.value[1] if len(g.value) > 1 else Object]
+                for o in g.value[0]:
+                    scoped_vars[o] = up.model.Variable(o, t)
+            self._collect_oneof_effect_specs(
+                problem,
+                act,
+                types_map,
+                exp[2],
+                complete_str,
+                cond,
+                scoped_vars,
+                specs,
+            )
+            return
+
+        if op in ("increase", "decrease"):
+            raise UPUnsupportedProblemTypeError(
+                "Numeric increase/decrease effects are not supported inside oneof outcomes."
+            )
+        if op == "oneof":
+            raise UPUnsupportedProblemTypeError(
+                "Nested oneof outcomes are not supported."
+            )
+
+        cond_exp = self._em.auto_promote(cond)[0]
+        quantified = tuple(forall_variables.values())
+        if op == "not":
+            fluent_exp = self._parse_exp(
+                problem,
+                act,
+                types_map,
+                forall_variables,
+                exp[1],
+                complete_str,
+            )
+            specs.append((fluent_exp, self._em.FALSE(), cond_exp, quantified))
+            return
+        if op == "assign":
+            lhs = self._parse_exp(
+                problem,
+                act,
+                types_map,
+                forall_variables,
+                exp[1],
+                complete_str,
+            )
+            rhs = self._parse_exp(
+                problem,
+                act,
+                types_map,
+                forall_variables,
+                exp[2],
+                complete_str,
+            )
+            specs.append((lhs, rhs, cond_exp, quantified))
+            return
+
+        fluent_exp = self._parse_exp(
+            problem,
+            act,
+            types_map,
+            forall_variables,
+            exp,
+            complete_str,
+        )
+        specs.append((fluent_exp, self._em.TRUE(), cond_exp, quantified))
 
     def _add_condition(
         self,

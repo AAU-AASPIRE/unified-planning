@@ -24,6 +24,7 @@ import unified_planning as up
 from unified_planning.exceptions import (
     UPConflictingEffectsException,
     UPProblemDefinitionError,
+    UPTypeError,
     UPUnboundedVariablesError,
 )
 from enum import Enum, auto
@@ -272,6 +273,104 @@ class Effect:
     def is_continuous_decrease(self) -> bool:
         """Returns `True` if the :func:`kind <unified_planning.model.Effect.kind>` of this `Effect` is a `continuous decrease`, `False` otherwise."""
         return self._kind == EffectKind.CONTINUOUS_DECREASE
+
+
+class OneOfEffect:
+    """Represents a nondeterministic oneof outcome group for an action.
+
+    Each outcome is a conjunction of boolean assignment effects, and exactly one
+    outcome is applied when the action executes.
+    """
+
+    def __init__(
+        self,
+        outcomes: Iterable[Iterable[Effect]],
+        labels: Optional[Sequence[str]] = None,
+        environment: Optional["up.environment.Environment"] = None,
+    ):
+        normalized_outcomes: List[Tuple[Effect, ...]] = []
+        env = environment
+        for outcome in outcomes:
+            normalized_outcome = tuple(outcome)
+            for effect in normalized_outcome:
+                if not isinstance(effect, Effect):
+                    raise UPTypeError(
+                        "OneOfEffect outcomes must contain Effect instances."
+                    )
+                if env is None:
+                    env = effect.environment
+                elif env != effect.environment:
+                    raise UPProblemDefinitionError(
+                        "All oneof effects must belong to the same environment."
+                    )
+            normalized_outcomes.append(normalized_outcome)
+        if len(normalized_outcomes) == 0:
+            raise UPProblemDefinitionError(
+                "A nondeterministic oneof effect group must contain at least one outcome."
+            )
+        if env is None:
+            raise UPProblemDefinitionError(
+                "An empty oneof outcome group requires an explicit environment."
+            )
+
+        if labels is None:
+            normalized_labels = tuple(
+                str(index + 1) for index in range(len(normalized_outcomes))
+            )
+        else:
+            normalized_labels = tuple(labels)
+            if len(normalized_labels) != len(normalized_outcomes):
+                raise UPProblemDefinitionError(
+                    "OneOfEffect labels must have the same length as outcomes."
+                )
+
+        self._outcomes = tuple(normalized_outcomes)
+        self._labels = normalized_labels
+        self._environment = env
+
+    def __repr__(self) -> str:
+        outcome_strings = []
+        for outcome in self._outcomes:
+            if len(outcome) == 0:
+                outcome_strings.append("(and)")
+            elif len(outcome) == 1:
+                outcome_strings.append(str(outcome[0]))
+            else:
+                outcome_strings.append(
+                    f"(and {' '.join(str(effect) for effect in outcome)})"
+                )
+        return f"oneof [{', '.join(outcome_strings)}]"
+
+    def __eq__(self, oth: object) -> bool:
+        if not isinstance(oth, OneOfEffect):
+            return False
+        return (
+            self._environment == oth._environment
+            and self._outcomes == oth._outcomes
+            and self._labels == oth._labels
+        )
+
+    def __hash__(self) -> int:
+        return hash((self._environment, self._outcomes, self._labels))
+
+    def clone(self) -> "OneOfEffect":
+        return OneOfEffect(
+            tuple(tuple(effect.clone() for effect in outcome) for outcome in self._outcomes),
+            labels=self._labels,
+            environment=self._environment,
+        )
+
+    @property
+    def outcomes(self) -> Tuple[Tuple[Effect, ...], ...]:
+        return self._outcomes
+
+    @property
+    def labels(self) -> Tuple[str, ...]:
+        return self._labels
+
+    @property
+    def environment(self) -> "up.environment.Environment":
+        return self._environment
 
 
 class SimulatedEffect:

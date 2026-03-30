@@ -91,6 +91,11 @@ class InstantaneousAction(UntimedEffectMixin, Action, PreconditionMixin):
         for e in self.effects:
             s.append(f"      {str(e)}\n")
         s.append("    ]\n")
+        if self.oneof_effects:
+            s.append("    oneof effects = [\n")
+            for group in self.oneof_effects:
+                s.append(f"      {str(group)}\n")
+            s.append("    ]\n")
         if self._simulated_effect is not None:
             s.append(f"    simulated effect = {self._simulated_effect}\n")
         s.append("  }")
@@ -107,6 +112,7 @@ class InstantaneousAction(UntimedEffectMixin, Action, PreconditionMixin):
                 cond
                 and set(self._preconditions) == set(oth._preconditions)
                 and set(self._effects) == set(oth._effects)
+                and self._oneof_effects == oth._oneof_effects
                 and self._simulated_effect == oth._simulated_effect
             )
         else:
@@ -120,6 +126,8 @@ class InstantaneousAction(UntimedEffectMixin, Action, PreconditionMixin):
             res += hash(p)
         for e in self._effects:
             res += hash(e)
+        for oneof_effect in self._oneof_effects:
+            res += hash(oneof_effect)
         res += hash(self._simulated_effect)
         return res
 
@@ -132,6 +140,7 @@ class InstantaneousAction(UntimedEffectMixin, Action, PreconditionMixin):
         )
         new_instantaneous_action._preconditions = self._preconditions[:]
         new_instantaneous_action._effects = [e.clone() for e in self._effects]
+        new_instantaneous_action._oneof_effects = [e.clone() for e in self._oneof_effects]
         new_instantaneous_action._fluents_assigned = self._fluents_assigned.copy()
         new_instantaneous_action._fluents_inc_dec = self._fluents_inc_dec.copy()
         new_instantaneous_action._simulated_effect = self._simulated_effect

@@ -434,6 +434,8 @@ class PDDLWriter:
                 out.write(" :numeric-fluents")
             if self.problem_kind.has_conditional_effects():
                 out.write(" :conditional-effects")
+            if self.problem_kind.has_non_deterministic_effects():
+                out.write(" :non-deterministic")
             if self.problem_kind.has_existential_conditions():
                 out.write(" :existential-preconditions")
             if (
@@ -1168,7 +1170,8 @@ class PDDLWriter:
             out.write(f"\n  :precondition ()")
 
     def _write_untimed_effects(self, item, converter, out, costs):
-        if len(item.effects) > 0:
+        has_oneof_effects = len(getattr(item, "oneof_effects", [])) > 0
+        if len(item.effects) > 0 or has_oneof_effects:
             out.write("\n  :effect (and")
             for e in item.effects:
                 _write_effect(
@@ -1180,9 +1183,46 @@ class PDDLWriter:
                     self._get_mangled_name,
                 )
 
+            for oneof_group in getattr(item, "oneof_effects", []):
+                out.write(" (oneof")
+                for outcome in oneof_group.outcomes:
+                    if len(outcome) == 0:
+                        out.write(" (and)")
+                        continue
+                    if len(outcome) == 1:
+                        out.write(
+                            f" {_effect_as_pddl_fragment(outcome[0], converter, self.rewrite_bool_assignments, self._get_mangled_name)}"
+                        )
+                        continue
+                    out.write(" (and")
+                    for effect in outcome:
+                        out.write(
+                            f" {_effect_as_pddl_fragment(effect, converter, self.rewrite_bool_assignments, self._get_mangled_name)}"
+                        )
+                    out.write(")")
+                out.write(")")
+
             if item in costs:
                 out.write(f" (increase (total-cost) {converter.convert(costs[item])})")
             out.write(")")
+
+
+def _effect_as_pddl_fragment(
+    effect: Effect,
+    converter: ConverterToPDDLString,
+    rewrite_bool_assignments: bool,
+    get_mangled_name: MangleFunction,
+) -> str:
+    buff = StringIO()
+    _write_effect(
+        effect,
+        None,
+        buff,
+        converter,
+        rewrite_bool_assignments,
+        get_mangled_name,
+    )
+    return buff.getvalue().strip()
 
 
 def _get_pddl_name(

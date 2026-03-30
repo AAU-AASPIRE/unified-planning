@@ -29,7 +29,7 @@ from unified_planning.model.natural_transition import (
 from unified_planning.model.transition import (
     Transition,
 )
-from unified_planning.model.effect import Effect, SimulatedEffect, EffectKind
+from unified_planning.model.effect import Effect, SimulatedEffect, EffectKind, OneOfEffect
 from unified_planning.model.expression import (
     BoolExpression,
     Expression,
@@ -98,6 +98,7 @@ __all__ = [
     "Effect",
     "SimulatedEffect",
     "EffectKind",
+    "OneOfEffect",
     "BoolExpression",
     "Expression",
     "NumericConstant",

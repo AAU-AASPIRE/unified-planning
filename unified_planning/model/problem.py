@@ -332,6 +332,11 @@ class Problem(  # type: ignore[misc]
                 for e in a.effects:
                     remove_used_fluents(e.fluent, e.value, e.condition)
                     static_fluents.discard(e.fluent.fluent())
+                for group in a.oneof_effects:
+                    for outcome in group.outcomes:
+                        for e in outcome:
+                            remove_used_fluents(e.fluent, e.value, e.condition)
+                            static_fluents.discard(e.fluent.fluent())
                 if a.simulated_effect is not None:
                     # empty the set because a simulated effect reads all the fluents
                     unused_fluents.clear()
@@ -1043,6 +1048,12 @@ class _KindFactory:
                 self.update_problem_kind_expression(c)
             for e in action.effects:
                 self.update_problem_kind_effect(e)
+            if action.oneof_effects:
+                self.kind.set_effects_kind("NON_DETERMINISTIC_EFFECTS")
+            for group in action.oneof_effects:
+                for outcome in group.outcomes:
+                    for e in outcome:
+                        self.update_problem_kind_effect(e)
             if action.simulated_effect is not None:
                 self.kind.set_simulated_entities("SIMULATED_EFFECTS")
         elif isinstance(action, up.model.action.DurativeAction):

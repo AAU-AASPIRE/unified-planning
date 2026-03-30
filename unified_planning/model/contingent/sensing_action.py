@@ -56,6 +56,7 @@ class SensingAction(InstantaneousAction):
         new_sensing_action = SensingAction(self._name, new_params, self._environment)
         new_sensing_action._preconditions = self._preconditions[:]
         new_sensing_action._effects = [e.clone() for e in self._effects]
+        new_sensing_action._oneof_effects = [e.clone() for e in self._oneof_effects]
         new_sensing_action._fluents_assigned = self._fluents_assigned.copy()
         new_sensing_action._fluents_inc_dec = self._fluents_inc_dec.copy()
         new_sensing_action._simulated_effect = self._simulated_effect
