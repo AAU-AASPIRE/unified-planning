@@ -44,6 +44,7 @@ from pathlib import PurePath
 
 
 DEFAULT_ENGINES = {
+    "pr2": ("unified_planning.engines.up_pr2", "UPPR2Engine"),
     "fast-downward": ("up_fast_downward", "FastDownwardPDDLPlanner"),
     "fast-downward-opt": ("up_fast_downward", "FastDownwardOptimalPDDLPlanner"),
     "symk": ("up_symk", "SymKPDDLPlanner"),
@@ -136,6 +137,7 @@ DEFAULT_META_ENGINES = {
 }
 
 DEFAULT_ENGINES_PREFERENCE_LIST = [
+    "pr2",
     "fast-downward",
     "fast-downward-opt",
     "symk",

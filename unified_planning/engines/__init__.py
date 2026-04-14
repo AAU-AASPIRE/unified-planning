@@ -20,6 +20,7 @@ from unified_planning.engines.credits import Credits
 from unified_planning.engines.factory import Factory
 from unified_planning.engines.parallel import Parallel
 from unified_planning.engines.pddl_planner import PDDLPlanner
+from unified_planning.engines.fond_pddl_planner import FONDPDDLPlanner
 from unified_planning.engines.pddl_anytime_planner import PDDLAnytimePlanner
 from unified_planning.engines.plan_validator import (
     SequentialPlanValidator,
@@ -56,6 +57,7 @@ __all__ = [
     "Grounder",
     "Parallel",
     "PDDLPlanner",
+    "FONDPDDLPlanner",
     "PDDLAnytimePlanner",
     "SequentialPlanValidator",
     "SequentialSimulatorMixin",
