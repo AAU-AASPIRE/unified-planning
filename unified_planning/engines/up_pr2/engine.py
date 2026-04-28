@@ -45,14 +45,44 @@ def _strip_fd_action_suffix(action_name: str) -> str:
     return action_name
 
 
-def _parse_sas_mapping(sas_path: str) -> Dict[str, str]:
+def _negate_literal(literal: str) -> str:
+    """Return the syntactic negation of a SAS-style literal.
+
+    Handles both ``foo(args)`` -> ``not(foo(args))`` and the inverse
+    (``not(foo(args))`` -> ``foo(args)``). Used to expand PR2's synthetic
+    ``<none of those>`` mutex-group catch-all into the conjunction of
+    negated sibling atoms.
+    """
+    text = literal.strip()
+    if text.startswith("not(") and text.endswith(")"):
+        return text[4:-1].strip()
+    return f"not({text})"
+
+
+def _parse_sas_mapping(sas_path: str) -> Tuple[Dict[str, str], Dict[str, FrozenSet[str]]]:
+    """Parse the FD-translator SAS file used by PR2.
+
+    Returns
+    -------
+    mapping : ``Dict[str, str]``
+        ``"<varname>:<idx>"`` -> literal string. For mutex groups of size
+        2, the synthetic ``<none of those>`` slot is collapsed to
+        ``!other_atom`` (legacy behaviour). For mutex groups of size
+        >= 3, the placeholder slot maps to a sentinel of the form
+        ``"<none of those>@<varname>"`` so that downstream parsing can
+        look it up in ``placeholder_expansion``.
+    placeholder_expansion : ``Dict[str, FrozenSet[str]]``
+        Sentinel -> conjunction of negated sibling atoms representing the
+        meaning of the catch-all slot ("none of the listed atoms hold").
+    """
     mapping: Dict[str, str] = {}
+    placeholder_expansion: Dict[str, FrozenSet[str]] = {}
     try:
         with open(sas_path, encoding="utf-8") as f:
             lines = [line.rstrip("\n") for line in f.readlines()]
     except OSError as err:
         logger.warning("Could not read SAS mapping file '%s': %s", sas_path, err)
-        return mapping
+        return mapping, placeholder_expansion
 
     idx = 0
     for i, line in enumerate(lines):
@@ -89,6 +119,18 @@ def _parse_sas_mapping(sas_path: str) -> Dict[str, str]:
                 values[0] = f"!{values[1]}"
             elif values[1] == "<none of those>":
                 values[1] = f"!{values[0]}"
+        elif len(values) >= 3 and "<none of those>" in values:
+            # Mutex group with 3+ atoms: the catch-all slot means "none of
+            # the sibling atoms hold". Expand it to the conjunction of
+            # ``not(sibling)`` literals so downstream consumers (BT
+            # builder, policy graph, simulator, causal analysis) never
+            # see the raw placeholder string.
+            sibling_negations = frozenset(
+                _negate_literal(v) for v in values if v != "<none of those>"
+            )
+            sentinel = f"<none of those>@{name}"
+            placeholder_expansion[sentinel] = sibling_negations
+            values = [sentinel if v == "<none of those>" else v for v in values]
 
         for value_idx, value in enumerate(values):
             mapping[f"{name}:{value_idx}"] = value
@@ -96,14 +138,16 @@ def _parse_sas_mapping(sas_path: str) -> Dict[str, str]:
         if idx < len(lines) and lines[idx] == "end_variable":
             idx += 1
 
-    return mapping
+    return mapping, placeholder_expansion
 
 
 def _parse_policy_file(
     file_path: str,
     mapping: Dict[str, str],
+    placeholder_expansion: Optional[Dict[str, FrozenSet[str]]] = None,
 ) -> List[Tuple[FrozenSet[str], str, str, Tuple[str, ...]]]:
     entries: List[Tuple[FrozenSet[str], str, str, Tuple[str, ...]]] = []
+    expansion = placeholder_expansion or {}
 
     try:
         with open(file_path, encoding="utf-8") as f:
@@ -121,7 +165,14 @@ def _parse_policy_file(
             continue
 
         items = line.split(" ")[2:]
-        literals = frozenset(mapping.get(item, item) for item in items)
+        literal_set: set = set()
+        for item in items:
+            mapped = mapping.get(item, item)
+            if mapped in expansion:
+                literal_set.update(expansion[mapped])
+            else:
+                literal_set.add(mapped)
+        literals = frozenset(literal_set)
 
         i += 1
         if i >= len(lines):
@@ -260,9 +311,9 @@ class UPPR2Engine(FONDPDDLPlanner):
         if not os.path.exists(sas_path):
             logger.warning("Expected PR2 translator output is missing: %s", sas_path)
 
-        mapping = _parse_sas_mapping(sas_path)
-        policy_entries = _parse_policy_file(policy_path, mapping)
-        fsap_entries = _parse_policy_file(fsap_path, mapping)
+        mapping, placeholder_expansion = _parse_sas_mapping(sas_path)
+        policy_entries = _parse_policy_file(policy_path, mapping, placeholder_expansion)
+        fsap_entries = _parse_policy_file(fsap_path, mapping, placeholder_expansion)
 
         policy_rules: List[up.plans.PolicyRule] = []
         for literals, _, action_name, action_args in policy_entries:
