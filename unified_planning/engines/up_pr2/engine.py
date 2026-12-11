@@ -14,6 +14,7 @@
 #
 
 import os
+import re
 import logging
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
@@ -45,10 +46,13 @@ def _discover_pr2_root() -> Optional[Path]:
     return None
 
 
+_FD_ACTION_SUFFIX = re.compile(r"(?:__or_variant\d+|_ver\d+)+$")
+
+
 def _strip_fd_action_suffix(action_name: str) -> str:
-    if "_ver" in action_name:
-        return action_name.split("_ver", 1)[0]
-    return action_name
+    """The action's own name: PR2's translator appends ``__or_variant<n>`` to each variant of an action with a disjunctive
+    precondition and ``_ver<n>`` to each version of one with several, only at the end."""
+    return _FD_ACTION_SUFFIX.sub("", action_name)
 
 
 def _negate_literal(literal: str) -> str:

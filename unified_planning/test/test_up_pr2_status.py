@@ -13,11 +13,12 @@ import unified_planning as up
 from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.engines.results import LogMessage, LogLevel
 from unified_planning.engines.up_pr2.engine import UPPR2Engine
-from unified_planning.shortcuts import BoolType, InstantaneousAction, Not, Problem, UserType, get_environment
+from unified_planning.engines.up_pr2.engine import _strip_fd_action_suffix
+from unified_planning.shortcuts import And, BoolType, InstantaneousAction, Not, Or, Problem, UserType, get_environment
 from unified_planning.test import main, unittest_TestCase
 
 
-def filling(recovery: bool) -> Problem:
+def filling(recovery: bool, either: bool = False) -> Problem:
     product = UserType("Product")
     problem = Problem("filling")
     filled = problem.add_fluent("filled", BoolType(), default_initial_value=False, u=product)
@@ -32,7 +33,7 @@ def filling(recovery: bool) -> Problem:
     if recovery:
         reject = InstantaneousAction("rejecting", u=product)
         u = reject.parameter("u")
-        reject.add_precondition(out_tol(u))
+        reject.add_precondition(Or(out_tol(u), And(out_tol(u), filled(u))) if either else out_tol(u))
         reject.add_effect(out_tol(u), False)
         reject.add_effect(filled(u), False)
         problem.add_action(reject)
@@ -74,6 +75,15 @@ class TestPR2Status(unittest_TestCase):
         self.assertEqual(self.status(0, ""), Status.UNSOLVABLE_INCOMPLETELY)
 
 
+class TestPR2ActionNames(unittest_TestCase):
+    def test_only_the_translators_suffixes_go(self):
+        self.assertEqual(_strip_fd_action_suffix("rejecting__or_variant2"), "rejecting")
+        self.assertEqual(_strip_fd_action_suffix("rejecting__or_variant1_ver0"), "rejecting")
+        self.assertEqual(_strip_fd_action_suffix("move_ver3"), "move")
+        self.assertEqual(_strip_fd_action_suffix("x_verify"), "x_verify")
+        self.assertEqual(_strip_fd_action_suffix("deliver_version_a"), "deliver_version_a")
+
+
 def _built() -> bool:
     root = os.environ.get("PR2_ROOT") or os.path.join(os.path.dirname(up.engines.up_pr2.engine.__file__), "pr2")
     return os.path.isfile(os.path.join(root, "builds", "release64", "bin", "downward"))
@@ -94,6 +104,13 @@ class TestPR2Solves(unittest_TestCase):
         result = self.solve(filling(True))
         self.assertEqual(result.status, Status.SOLVED_SATISFICING)
         self.assertTrue(result.plan.is_strong_cyclic)
+        self.assertEqual({r.action_instance.action.name for r in result.plan.policy}, {"filling", "rejecting"})
+
+
+    def test_an_action_with_a_disjunctive_precondition_keeps_its_rules(self):
+        """The translator splits it into __or_variant actions; every rule still resolves to it."""
+        result = self.solve(filling(True, either=True))
+        self.assertEqual(result.status, Status.SOLVED_SATISFICING)
         self.assertEqual({r.action_instance.action.name for r in result.plan.policy}, {"filling", "rejecting"})
 
 
