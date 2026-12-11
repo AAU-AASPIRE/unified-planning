@@ -124,7 +124,7 @@ function run {
                     echo
                     cat object-sampled-subsolve.txt
                     rm -f object-sampled-*
-                    return
+                    return 9    # strong cyclic, as the search itself exits
                 fi
             done
             echo
@@ -138,9 +138,11 @@ function run {
     $FD --translate $1 $2 --translate-options --keep-unimportant-variables --invariant-generation-max-time $INV_TIME_LIMIT
     shift 2
 
-    set -e
-    $FD$OPT output.sas --search "prpsearch()" "$@" || true
+    # The search's exit code is the verdict: 9 strong cyclic, 10 strong, 11 no strong (a)cyclic plan.
+    local rc=0
+    $FD$OPT output.sas --search "prpsearch()" "$@" || rc=$?
     echo
+    return $rc
 
 }
 
@@ -196,7 +198,7 @@ elif [ "--strong" = "$1" ]; then
     exit 0
 elif [ "--validate" = "$1" ]; then
     shift
-    run "$@" --output-format 2
+    run "$@" --output-format 2 || true
     python prp-scripts/translate_policy.py > human_policy.out
     python prp-scripts/validator.py $1 $2 human_policy.out prp
     dot -Tpng graph.dot > graph.png
@@ -211,7 +213,7 @@ elif [ "--full-validation" = "$1" ]; then
 
     echo
 else
-    run "$@"
+    run "$@" || exit $?
 fi
 
 exit 0

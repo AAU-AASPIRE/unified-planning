@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 PR2_STRONG_CYCLIC_EXIT_CODE = 9
 PR2_STRONG_EXIT_CODE = 10
 PR2_NOT_STRONG_CYCLIC_EXIT_CODE = 11
+_STRONG_CYCLIC_MESSAGE = "Strong cyclic solution found."
+_NO_STRONG_CYCLIC_MESSAGES = (
+    "No strong cyclic plan exists.",
+    "No strong (a)cyclic solution found.",
+)
 
 
 def _discover_pr2_root() -> Optional[Path]:
@@ -362,10 +367,7 @@ class UPPR2Engine(FONDPDDLPlanner):
         return up.plans.PolicyPlan(
             policy=policy_rules,
             fsaps=fsaps,
-            is_strong_cyclic=(
-                retval == PR2_STRONG_CYCLIC_EXIT_CODE
-                or len(policy_rules) > 0
-            ),
+            is_strong_cyclic=retval in (PR2_STRONG_CYCLIC_EXIT_CODE, PR2_STRONG_EXIT_CODE),
             environment=problem.environment,
             domain_pddl=domain_pddl,
             problem_pddl=problem_pddl,
@@ -382,26 +384,25 @@ class UPPR2Engine(FONDPDDLPlanner):
         if log_messages is not None:
             text = "\n".join(m.message for m in log_messages)
 
-        if retval == PR2_STRONG_CYCLIC_EXIT_CODE:
-            return PlanGenerationResultStatus.SOLVED_SATISFICING
-
-        if retval == PR2_STRONG_EXIT_CODE:
-            return PlanGenerationResultStatus.SOLVED_SATISFICING
-
-        if isinstance(plan, up.plans.PolicyPlan) and len(plan.policy) > 0:
-            if "No strong cyclic solution found." in text and "Strong cyclic solution found." not in text:
-                return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
-            return PlanGenerationResultStatus.SOLVED_SATISFICING
+        # The search's exit code is the verdict. When PR2 finds no strong cyclic policy it still writes its best
+        # policy (exit 11, "No strong cyclic plan exists."): that is not a solution.
+        if retval in (PR2_STRONG_CYCLIC_EXIT_CODE, PR2_STRONG_EXIT_CODE):
+            if isinstance(plan, up.plans.PolicyPlan) and len(plan.policy) > 0:
+                return PlanGenerationResultStatus.SOLVED_SATISFICING
+            return PlanGenerationResultStatus.INTERNAL_ERROR
 
         if retval == PR2_NOT_STRONG_CYCLIC_EXIT_CODE:
-            return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
-
-        if "No strong cyclic solution found." in text:
             return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
 
         if retval != 0:
             return PlanGenerationResultStatus.INTERNAL_ERROR
 
+        # Exit 0: a wrapper that drops the search's exit code (an older pr2 script); read PR2's messages instead.
+        if any(m in text for m in _NO_STRONG_CYCLIC_MESSAGES):
+            return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
+        if _STRONG_CYCLIC_MESSAGE in text and isinstance(plan, up.plans.PolicyPlan) and len(plan.policy) > 0:
+            plan._is_strong_cyclic = True
+            return PlanGenerationResultStatus.SOLVED_SATISFICING
         return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
 
     def _resolve_action_instance(
