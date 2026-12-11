@@ -63,6 +63,8 @@ class TestPR2Status(unittest_TestCase):
         self.assertEqual(self.status(11), Status.UNSOLVABLE_INCOMPLETELY)
         self.assertEqual(self.status(1), Status.INTERNAL_ERROR)
         self.assertEqual(self.status(9, plan=False), Status.INTERNAL_ERROR)
+        self.assertEqual(self.status(-11, "No relaxed solution! Generating unsolvable task...", plan=False),
+                         Status.UNSOLVABLE_PROVEN)
 
     def test_a_best_effort_policy_is_not_a_solution(self):
         """An older wrapper exits 0; PR2's dead-end message then decides, though a policy was written."""

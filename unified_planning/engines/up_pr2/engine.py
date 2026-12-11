@@ -31,6 +31,7 @@ PR2_STRONG_CYCLIC_EXIT_CODE = 9
 PR2_STRONG_EXIT_CODE = 10
 PR2_NOT_STRONG_CYCLIC_EXIT_CODE = 11
 _STRONG_CYCLIC_MESSAGE = "Strong cyclic solution found."
+_UNREACHABLE_MESSAGE = "No relaxed solution! Generating unsolvable task..."
 _NO_STRONG_CYCLIC_MESSAGES = (
     "No strong cyclic plan exists.",
     "No strong (a)cyclic solution found.",
@@ -393,6 +394,9 @@ class UPPR2Engine(FONDPDDLPlanner):
 
         if retval == PR2_NOT_STRONG_CYCLIC_EXIT_CODE:
             return PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY
+
+        if _UNREACHABLE_MESSAGE in text:      # the translator proved the goal unreachable (the search then crashes)
+            return PlanGenerationResultStatus.UNSOLVABLE_PROVEN
 
         if retval != 0:
             return PlanGenerationResultStatus.INTERNAL_ERROR
