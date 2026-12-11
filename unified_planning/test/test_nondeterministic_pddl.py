@@ -7,7 +7,7 @@ import os
 import tempfile
 
 from unified_planning.io import PDDLReader, PDDLWriter
-from unified_planning.shortcuts import BoolType, InstantaneousAction, Not, Problem, UserType
+from unified_planning.shortcuts import BoolType, InstantaneousAction, Not, Object, Problem, UserType
 from unified_planning.test import main, unittest_TestCase
 
 class TestNondeterministicPddlIO(unittest_TestCase):
@@ -88,6 +88,31 @@ class TestNondeterministicPddlIO(unittest_TestCase):
 def _normalize(text: str) -> str:
     return " ".join(text.lower().split())
 
+
+    def test_constants_used_only_in_oneof_outcomes_are_declared(self):
+        thing = UserType("Thing")
+        problem = Problem("oneof_constants")
+        result = problem.add_fluent("result", BoolType(), v=thing)
+        done = problem.add_fluent("done", BoolType())
+        nothing, good, bad = (Object(n, thing) for n in ("nothing", "good", "bad"))
+        problem.add_objects([nothing, good, bad])
+        act = InstantaneousAction("act")
+        act.add_precondition(result(nothing))
+        act.add_effect(done, True)
+        act.add_oneof_effect([[(result(good), True)], [(result(bad), True)]], labels=("good", "bad"))
+        problem.add_action(act)
+        problem.set_initial_value(result(nothing), True)
+        problem.add_goal(result(good))
+
+        writer = PDDLWriter(problem)
+        constants = writer.get_domain().split("(:constants")[1].split(")")[0].split()
+        self.assertTrue({"nothing", "good", "bad"} <= set(constants))
+        with tempfile.TemporaryDirectory() as tempdir:
+            domain = os.path.join(tempdir, "domain.pddl")
+            prob = os.path.join(tempdir, "problem.pddl")
+            writer.write_domain(domain)
+            writer.write_problem(prob)
+            PDDLReader().parse_problem(domain, prob)
 
 if __name__ == "__main__":
     main()

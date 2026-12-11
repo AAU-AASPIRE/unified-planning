@@ -1061,6 +1061,13 @@ class PDDLWriter:
                         )
                     _update_domain_objects(self.domain_objects, obe.get(e.fluent))
                     _update_domain_objects(self.domain_objects, obe.get(e.value))
+                for group in getattr(a, "oneof_effects", []):         # FOND outcomes name constants too
+                    for outcome in group.outcomes:
+                        for e in outcome:
+                            if e.is_conditional():
+                                _update_domain_objects(self.domain_objects, obe.get(e.condition))
+                            _update_domain_objects(self.domain_objects, obe.get(e.fluent))
+                            _update_domain_objects(self.domain_objects, obe.get(e.value))
                 if isinstance(a, SensingAction):
                     for of in a.observed_fluents:
                         _update_domain_objects(self.domain_objects, obe.get(of))
